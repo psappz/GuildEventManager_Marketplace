@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: GuildEventManager Marketplace
+## Notes: Guild marketplace for GuildEventManager, part 1: book of professions ("who can make it?") and guild stock from the guild bank and bank characters.
+## Author: psappz
+## Version: 0.1.0-dev
+## Dependencies: GuildEventManager
+## X-License: MIT
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+
+Locales.lua
+Market.lua
+UI.lua
