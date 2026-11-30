@@ -14,6 +14,9 @@ end
 local function line(parent)
   local r = CreateFrame("Button", nil, parent); r:SetHeight(20)
   r:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
+  -- tooltip of the item / enchant (28.11.)
+  r:SetScript("OnEnter", function(self) if self.tok then K.ShowTooltip(self, self.tok) end end)
+  r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   r.a = W.Text(r, 11, "title"); r.a:SetPoint("LEFT", 4, 0); r.a:SetWidth(220); r.a:SetWordWrap(false)
   r.b = W.Text(r, 11, "text"); r.b:SetPoint("LEFT", r.a, "RIGHT", 8, 0); r.b:SetPoint("RIGHT", -4, 0); r.b:SetWordWrap(false)
   return r
@@ -46,10 +49,11 @@ local function refreshProfs(p)
     if s.text then s.text:SetText(text) elseif s.SetText then s:SetText(text) end
     y = y + 26
   end
-  local function add(a, b, onClick)
+  local function add(a, b, onClick, tok)
     ri = ri + 1
     local r = p.rows:Get(ri)
     r.onClick = onClick
+    r.tok = tok
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("RIGHT", p.scroll.content, "RIGHT", 0, 0)
     r.a:SetText(a); r.b:SetText(b or "")
     -- a line without second column uses the whole width
@@ -63,20 +67,22 @@ local function refreshProfs(p)
   if #q >= 2 then
     head(L.MK_H_RESULTS:format(q))
     local res = K.Search(q)
+    local lastProf
     for i, x in ipairs(res) do
       if i > 60 then break end
       local who = API.DisplayName(x.char) .. (x.online and ("  |cff6fbf73" .. L.MK_ONLINE .. "|r") or "")
       local picked = p.sel == x.tok
       local tok = x.tok
-      add((picked and "|cffd4af37» " or "") .. x.name .. (picked and "|r" or ""), who .. "  |cff9a8f80" .. K.ProfName(x.prof) .. (x.rank and (" " .. x.rank) or "") .. "|r",
-        function() p.sel = (p.sel ~= tok) and tok or nil; API.Refresh() end)
+      if x.profName ~= lastProf then lastProf = x.profName; add("|cff9a8f80" .. x.profName .. "|r") end
+      add("   " .. (picked and "|cffd4af37» " or "") .. x.name .. (picked and "|r" or ""), who .. (x.rank and ("  |cff9a8f80" .. x.rank .. "|r") or ""),
+        function() p.sel = (p.sel ~= tok) and tok or nil; API.Refresh() end, tok)
       -- the materials right under the picked recipe (once, under its first line)
       if picked and not p.shown then
         p.shown = true
         local mv = K.MatsView(tok)
         if mv then
           for _, m in ipairs(mv) do
-            add("      " .. m.n .. "× " .. m.name, "|cff9a8f80" .. L.MK_IN_STOCK:format(m.stock) .. "|r")
+            add("        " .. m.n .. "× " .. m.name, "|cff9a8f80" .. L.MK_IN_STOCK:format(m.stock) .. "|r", nil, m.id)
           end
           if #mv == 0 then add("      |cff9a8f80" .. L.MK_NO_MATS .. "|r") end
         else
@@ -109,7 +115,11 @@ local function refreshProfs(p)
   local rare = K.Rare()
   if #rare > 0 then
     y = y + 8; head(L.MK_H_RARE:format(#rare))
-    for i, x in ipairs(rare) do if i > 40 then break end; add(x.name, API.DisplayName(x.char)) end
+    local lastProf
+    for _, x in ipairs(rare) do
+      if x.profName ~= lastProf then lastProf = x.profName; add("|cff9a8f80" .. x.profName .. "|r") end
+      add("   " .. x.name, API.DisplayName(x.char), nil, x.tok)
+    end
   end
   p.rows:HideFrom(ri + 1); p.heads:HideFrom(hi + 1)
   p.scroll:SetContentHeight(y)
@@ -136,6 +146,7 @@ local function refreshStock(p)
     if i > 200 then break end
     local r = p.rows:Get(i)
     r:ClearAllPoints(); r:SetPoint("TOPLEFT", 0, -y); r:SetPoint("RIGHT", p.scroll.content, "RIGHT", 0, 0)
+    r.tok = x.id   -- tooltip (28.11.)
     local where = {}
     for _, w in ipairs(x.where) do where[#where + 1] = w.label .. " " .. w.n end
     r.a:SetText(x.name .. "  |cffd4af37×" .. x.total .. "|r"); r.b:SetText("|cff9a8f80" .. table.concat(where, ", ") .. "|r")
@@ -157,11 +168,11 @@ API.AddModule(MOD, {
 })
 
 -- /gem market <text>: who can make it (chat)
+-- /gem debug market: what the client gives for professions (1.0; was /gem market probe)
+if API.AddDebugCommand then
+  API.AddDebugCommand("market", function() for _, x in ipairs(K.Probe()) do API.Print(x[1] .. ": " .. x[2]) end end)
+end
 API.AddCommand("market", function(args)
-  if args == "probe" then
-    for _, x in ipairs(K.Probe()) do API.Print(x[1] .. ": " .. x[2]) end
-    return
-  end
   local res = K.Search(args or "")
   API.Print(L.MK_H_RESULTS:format(args or ""))
   for i, x in ipairs(res) do if i > 10 then break end; API.Print("  " .. x.name .. " – " .. API.DisplayName(x.char) .. " (" .. K.ProfName(x.prof) .. ")") end

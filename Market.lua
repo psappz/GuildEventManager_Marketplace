@@ -17,6 +17,7 @@ local L, MOD = API.L, "market"
 -- Storage (per account, per guild)
 ---------------------------------------------------------------------------
 function K.Data()
+  if K.demo and API.IsDemo() then return K.demo end
   local s = API.Storage(MOD)
   local g = API.GuildName() or "?"
   s.guilds = s.guilds or {}
@@ -44,10 +45,15 @@ local function spellIdOf(link) return link and tonumber(tostring(link):match("en
 -- Item names come from the server: an item this client has not seen yet has
 -- no name. They are asked for and kept in a cache (per account), so the
 -- search finds them from then on. K.pending counts names still on their way.
+-- per client language (28.11.): a cache filled under another game language
+-- gave mixed names (English and German in one list)
 local function names()
   local s = API.Storage(MOD)
-  s.names = s.names or {}
-  return s.names
+  s.names = nil   -- old cache without language
+  local loc = (GetLocale and GetLocale()) or "enUS"
+  s.namesL = s.namesL or {}
+  s.namesL[loc] = s.namesL[loc] or {}
+  return s.namesL[loc]
 end
 K.Names = names
 
@@ -356,6 +362,7 @@ end)
 local asked = {}
 -- list or nil (then it is asked for; K.Mats is called again on the answer)
 function K.Mats(tok)
+  if K.demoMats and API.IsDemo() and K.demoMats[tok] then return K.demoMats[tok] end
   local m = mats()[tok]
   if m then return m end
   local now = API.Now()
@@ -434,7 +441,9 @@ function K.Search(text)
       end
     end
   end
+  for _, x in ipairs(out) do x.profName = K.ProfName(x.prof) end
   table.sort(out, function(a, b)
+    if a.profName ~= b.profName then return a.profName < b.profName end   -- by profession (28.11.)
     if a.name ~= b.name then return a.name < b.name end
     if (a.online and 1 or 0) ~= (b.online and 1 or 0) then return a.online and true or false end
     return (a.rank or 0) > (b.rank or 0)
@@ -472,21 +481,25 @@ function K.Rare()
   for char, b in pairs(K.Data().book) do
     if API.MemberInfo(char) then
       local p0 = API.MainOf(char) or char
-      for _, p in pairs(b.profs or {}) do
+      for prof, p in pairs(b.profs or {}) do
         for _, tok in ipairs(p.ids or {}) do
           who[tok] = who[tok] or {}
-          who[tok][p0] = char
+          who[tok][p0] = { char = char, prof = prof }
         end
       end
     end
   end
   local out = {}
   for tok, set in pairs(who) do
-    local n, char = 0, nil
-    for _, c in pairs(set) do n = n + 1; char = c end
-    if n == 1 then out[#out + 1] = { tok = tok, name = K.NameOf(tok), char = char } end
+    local n, one = 0, nil
+    for _, c in pairs(set) do n = n + 1; one = c end
+    if n == 1 then out[#out + 1] = { tok = tok, name = K.NameOf(tok), char = one.char, prof = one.prof, profName = K.ProfName(one.prof) } end
   end
-  table.sort(out, function(a, b) return a.name < b.name end)
+  -- by profession, then by name (28.11.)
+  table.sort(out, function(a, b)
+    if a.profName ~= b.profName then return a.profName < b.profName end
+    return a.name < b.name
+  end)
   return out
 end
 
@@ -603,7 +616,7 @@ function K.Sources()
 end
 
 ---------------------------------------------------------------------------
--- What this client offers (also in /gem probe)
+-- What this client offers (also in /gem debug probe)
 ---------------------------------------------------------------------------
 function K.Probe()
   local out = {}
@@ -660,3 +673,59 @@ f:SetScript("OnEvent", function(_, ev)
     if API.IsBankChar() then API.Schedule("gemMkBags", 10, function() API.SafeCall("mkBankChar", K.ReadBankChar, false) end) end
   end
 end)
+
+---------------------------------------------------------------------------
+-- Demo for screenshots (/gem debug demo): sample book and stock, memory only
+-- (classic items; the client shows their names in its own language)
+---------------------------------------------------------------------------
+local DEMO_MATS = {
+  i13446 = { { 13464, 2 }, { 13465, 1 }, { 8925, 1 } },               -- Major Healing Potion
+  i13510 = { { 8846, 30 }, { 13423, 10 }, { 13468, 1 }, { 8925, 1 } }, -- Flask of the Titans
+  i13457 = { { 7068, 1 }, { 13463, 1 }, { 8925, 1 } },                -- Greater Fire Protection Potion
+  i12784 = { { 12360, 20 }, { 12810, 6 } },                            -- Arcanite Reaper
+  i14046 = { { 14047, 5 }, { 8170, 2 }, { 14341, 2 } },                -- Runecloth Bag
+  i15993 = { { 12359, 3 }, { 14047, 3 }, { 15992, 3 } },               -- Thorium Grenade
+  s20034 = { { 14344, 4 }, { 12811, 2 } },                             -- Enchant Weapon – Crusader
+  i12360 = { { 12359, 1 }, { 12363, 1 } },                             -- Arcanite Bar
+}
+API.On("DEMO_START", function(info)
+  local m, now = info.members, info.now
+  local book = {}
+  local function add(i, prof, ids)
+    local k = m[i]
+    if not k then return end
+    book[k] = book[k] or { v = now - i, profs = {} }
+    book[k].profs[prof] = { r = 300, m = 300, ids = ids }
+  end
+  add(1, "MK_P_ALCH", { "i13446", "i13510", "i13457", "i12360" }); add(1, "MK_P_HERB", {})
+  add(2, "MK_P_BS", { "i12784" }); add(2, "MK_P_MINE", {})
+  add(4, "MK_P_ENCH", { "s20034" }); add(4, "MK_P_TAIL", { "i14046" })
+  add(6, "MK_P_ENG", { "i15993" }); add(6, "MK_P_MINE", {})
+  add(7, "MK_P_ALCH", { "i13446", "i13457" }); add(9, "MK_P_TAIL", { "i14046" })
+  local stock = {
+    gbank = { v = now - 3600, by = m[1], kind = "gbank", name = API.GuildName(),
+      items = { [13464] = 18, [13465] = 7, [8925] = 40, [8846] = 64, [13423] = 12, [14047] = 160, [12359] = 45, [7068] = 9 } },
+    [m[12] or "bank"] = { v = now - 7200, by = m[12], kind = "char", name = m[12] and API.DisplayName(m[12]) or "Bank",
+      items = { [12360] = 6, [12810] = 4, [14341] = 10, [8170] = 30, [13463] = 14, [14344] = 5, [12811] = 3, [13446] = 20 } },
+  }
+  K.demo = { book = book, stock = stock }
+  K.demoMats = DEMO_MATS
+end)
+API.On("DEMO_STOP", function() K.demo = nil; K.demoMats = nil end)
+
+-- Tooltip of a recipe result or material (28.11.): "i123" item, "s456" enchant/spell, or a number (item)
+function K.ShowTooltip(owner, tok)
+  if not tok or not GameTooltip then return end
+  local kind, id = tostring(tok):match("^(%a?)(%d+)$")
+  id = tonumber(id)
+  if not id then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  local ok = false
+  if kind == "s" then
+    ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "enchant:" .. id) and GameTooltip:NumLines() > 0
+    if not ok then ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "spell:" .. id) end
+  else
+    ok = pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. id)
+  end
+  if ok then GameTooltip:Show() else GameTooltip:Hide() end
+end
